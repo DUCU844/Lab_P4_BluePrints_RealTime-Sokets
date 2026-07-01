@@ -44,7 +44,6 @@ export default function App() {
       .then(bp => setPoints(bp?.points ?? []))
       .catch(reportError)
     refreshList()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tech, author, name])
 
   // Redraw canvas whenever points change.
