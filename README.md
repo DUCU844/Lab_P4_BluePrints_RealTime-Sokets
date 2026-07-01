@@ -175,3 +175,49 @@ En la interfaz: selecciona **Socket.IO** o **STOMP**, define `author` y `name`, 
 
 ## 📄 Licencia
 MIT (o la definida por el curso/equipo).
+
+---
+
+## ✅ Team evidence (what we did and how we tested it)
+
+This section explains, in simple English, the work done on the Front for this lab and how we checked that it works. We wrote this part in easy English (A1-B1 level) so any team member can read it.
+
+### 1. What we added to the Front
+
+- A **CRUD panel**: buttons `Create`, `Save / Update` and `Delete` to manage a blueprint.
+- A **table** with the blueprints of the current author. Every row shows the blueprint name and how many points it has.
+- A **"Total points"** value under the table. It is computed with `reduce`, like the lab asks.
+- A **technology selector** with three options: `None`, `Socket.IO (Node)` and `STOMP (Spring)`.
+- A small REST client file: [src/lib/blueprintsApi.js](src/lib/blueprintsApi.js). It has functions to list, get, create, update and delete blueprints.
+- Basic **validation**: the app checks that `author` and `name` are not empty, and that a drawn point has valid `x`/`y` numbers, before sending a request.
+- Basic **error handling**: if a request fails (for example, the backend is off), the app shows a red message on screen instead of crashing.
+
+The main file with these changes is [src/App.jsx](src/App.jsx).
+
+### 2. How we tested it (local mock backend)
+
+We did not have a real Socket.IO or STOMP backend running in this environment, so we could not clone and start the guide repos here. To still check that the Front code works correctly, we wrote a **small temporary Node.js server** (only for testing, not part of this repository) that follows the **same contract** described in this README:
+
+- REST: `GET /api/blueprints?author=`, `GET /api/blueprints/:author/:name`, `POST`, `PUT`, `DELETE`.
+- Socket.IO events: `join-room`, `draw-event` → broadcast `blueprint-update`.
+
+We started this mock server on `http://localhost:3001` and ran the Front with `npm run dev` (`http://localhost:5173`).
+
+### 3. Test results
+
+| Test | Steps | Result |
+|---|---|---|
+| Load a blueprint | Open the app, technology = Socket.IO, author `juan`, name `plano-1` | Front calls `GET /api/blueprints/juan/plano-1` and draws the points on the canvas. No errors. |
+| Create | Click `Create` | Front calls `POST /api/blueprints`. The new blueprint appears in the table. |
+| Draw (local) | Click many times on the canvas | Each click adds a point locally and sends a `draw-event`. The line grows on the canvas. |
+| Save / Update | Click `Save / Update` after drawing 5 points | Front calls `PUT /api/blueprints/juan/plano-1`. The table now shows `plano-1` with `5` points, and **Total points: 5**. |
+| Real-time sync (the important one) | We ran a second, independent Socket.IO client (a small script, outside the browser) that joined the same room `blueprints.juan.plano-1` and sent one `draw-event` with a point the browser never clicked | The open browser tab received the `blueprint-update` event and drew that point too, **without any click from the user**. This proves the live collaboration works: two different clients drawing on the same blueprint. |
+| Delete | Click `Delete` | Front calls `DELETE /api/blueprints/juan/plano-1`. The table becomes empty and **Total points: 0**. |
+| "None" technology | Switch selector to `None` | CRUD (REST) still works, but no realtime connection is opened. This is the expected behavior for testing the API alone. |
+| STOMP without a Spring backend | Switch selector to `STOMP (Spring)` while no Spring server is running | The app shows a clear error message ("Failed to fetch") instead of crashing. This shows our error handling works even when a backend is missing. |
+
+### 4. What is still needed from the team
+
+- Run one of the real guide backends (Socket.IO Node or STOMP Spring) from the links at the top of this file.
+- Record the short video (≤ 90s) asked in the "Entregables" section, showing two real browser tabs drawing on the same blueprint.
+- If the team also wants to test STOMP end to end, run the Spring Boot guide repo and repeat the same steps described above.
