@@ -63,20 +63,34 @@ export default function App() {
     socketRef.current?.disconnect?.(); socketRef.current = null
 
     if (tech === 'stomp') {
+      console.log('[RT] connecting via STOMP to', API_BASE)
       const client = createStompClient(API_BASE)
       stompRef.current = client
       client.onConnect = () => {
+        console.log('[RT] STOMP connected, subscribing to', `/topic/blueprints.${author}.${name}`)
         unsubRef.current = subscribeBlueprint(client, author, name, (upd) => {
+          console.log('[RT] STOMP update received', upd)
           setPoints(upd.points ?? [])
         })
       }
+      client.onWebSocketClose = () => console.log('[RT] STOMP disconnected')
       client.activate()
     } else if (tech === 'socketio') {
+      console.log('[RT] connecting via Socket.IO to', IO_BASE)
       const s = createSocket(IO_BASE)
       socketRef.current = s
       const room = `blueprints.${author}.${name}`
-      s.emit('join-room', room)
-      s.on('blueprint-update', (upd) => setPoints(upd.points ?? []))
+      s.on('connect', () => {
+        console.log('[RT] Socket.IO connected, joining room', room)
+        s.emit('join-room', room)
+      })
+      s.on('disconnect', (reason) => console.log('[RT] Socket.IO disconnected:', reason))
+      s.on('blueprint-update', (upd) => {
+        console.log('[RT] Socket.IO update received', upd)
+        setPoints(upd.points ?? [])
+      })
+    } else {
+      console.log('[RT] technology set to None, realtime disabled')
     }
     return () => {
       unsubRef.current?.(); unsubRef.current = null
@@ -94,9 +108,11 @@ export default function App() {
     setPoints(prev => [...prev, point])
 
     if (tech === 'stomp' && stompRef.current?.connected) {
+      console.log('[RT] STOMP publish /app/draw', point)
       stompRef.current.publish({ destination: '/app/draw', body: JSON.stringify({ author, name, point }) })
     } else if (tech === 'socketio' && socketRef.current?.connected) {
       const room = `blueprints.${author}.${name}`
+      console.log('[RT] Socket.IO emit draw-event', { room, point })
       socketRef.current.emit('draw-event', { room, author, name, point })
     }
   }
