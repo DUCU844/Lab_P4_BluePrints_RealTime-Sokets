@@ -1,37 +1,63 @@
 import { useEffect, useRef, useState } from 'react'
 import { createStompClient, subscribeBlueprint } from './lib/stompClient.js'
 import { createSocket } from './lib/socketIoClient.js'
+import {
+  listBlueprints, getBlueprint, createBlueprint, updateBlueprint, deleteBlueprint,
+  validateAuthorName, validatePoint, totalPoints, ApiError,
+} from './lib/blueprintsApi.js'
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? 'http://localhost:8080' // Spring
 const IO_BASE  = import.meta.env.VITE_IO_BASE  ?? 'http://localhost:3001' // Node/Socket.IO
 
 export default function App() {
-  const [tech, setTech] = useState('stomp')
+  const [tech, setTech] = useState('stomp') // 'none' | 'socketio' | 'stomp'
   const [author, setAuthor] = useState('juan')
   const [name, setName] = useState('plano-1')
+  const [points, setPoints] = useState([])
+  const [blueprints, setBlueprints] = useState([])
+  const [error, setError] = useState(null)
   const canvasRef = useRef(null)
 
   const stompRef = useRef(null)
   const unsubRef = useRef(null)
   const socketRef = useRef(null)
 
-  useEffect(() => {
-    fetch(`${tech==='stomp'?API_BASE:IO_BASE}/api/blueprints/${author}/${name}`)
-      .then(r=>r.json())
-      .then(drawAll)
-  }, [tech, author, name])
+  const restBase = tech === 'stomp' ? API_BASE : IO_BASE
 
-  function drawAll(bp) {
-    const ctx = canvasRef.current?.getContext('2d')
-    if (!ctx) return
-    ctx.clearRect(0,0,600,400)
-    ctx.beginPath()
-    bp.points.forEach((p,i)=> {
-      if (i===0) ctx.moveTo(p.x,p.y); else ctx.lineTo(p.x,p.y)
-    })
-    ctx.stroke()
+  function reportError(err) {
+    console.error(err)
+    setError(err instanceof ApiError ? err.message : String(err?.message ?? err))
   }
 
+  function refreshList() {
+    listBlueprints(restBase, author)
+      .then(setBlueprints)
+      .catch(reportError)
+  }
+
+  // Load current blueprint points when author/name/tech changes.
+  useEffect(() => {
+    const validation = validateAuthorName(author, name)
+    if (validation) { setError(validation); return }
+    setError(null)
+    getBlueprint(restBase, author, name)
+      .then(bp => setPoints(bp?.points ?? []))
+      .catch(reportError)
+    refreshList()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tech, author, name])
+
+  // Redraw canvas whenever points change.
+  useEffect(() => {
+    const ctx = canvasRef.current?.getContext('2d')
+    if (!ctx) return
+    ctx.clearRect(0, 0, 600, 400)
+    ctx.beginPath()
+    points.forEach((p, i) => { i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y) })
+    ctx.stroke()
+  }, [points])
+
+  // Real-time connection: Socket.IO, STOMP, or none.
   useEffect(() => {
     unsubRef.current?.(); unsubRef.current = null
     stompRef.current?.deactivate?.(); stompRef.current = null
@@ -41,17 +67,17 @@ export default function App() {
       const client = createStompClient(API_BASE)
       stompRef.current = client
       client.onConnect = () => {
-        unsubRef.current = subscribeBlueprint(client, author, name, (upd)=> {
-          drawAll({ points: upd.points })
+        unsubRef.current = subscribeBlueprint(client, author, name, (upd) => {
+          setPoints(upd.points ?? [])
         })
       }
       client.activate()
-    } else {
+    } else if (tech === 'socketio') {
       const s = createSocket(IO_BASE)
       socketRef.current = s
       const room = `blueprints.${author}.${name}`
       s.emit('join-room', room)
-      s.on('blueprint-update', (upd)=> drawAll({ points: upd.points }))
+      s.on('blueprint-update', (upd) => setPoints(upd.points ?? []))
     }
     return () => {
       unsubRef.current?.(); unsubRef.current = null
@@ -60,9 +86,13 @@ export default function App() {
     }
   }, [tech, author, name])
 
-  function onClick(e) {
+  function onCanvasClick(e) {
     const rect = e.target.getBoundingClientRect()
     const point = { x: Math.round(e.clientX - rect.left), y: Math.round(e.clientY - rect.top) }
+    const validation = validatePoint(point)
+    if (validation) { setError(validation); return }
+
+    setPoints(prev => [...prev, point])
 
     if (tech === 'stomp' && stompRef.current?.connected) {
       stompRef.current.publish({ destination: '/app/draw', body: JSON.stringify({ author, name, point }) })
@@ -72,26 +102,88 @@ export default function App() {
     }
   }
 
+  function onCreate() {
+    const validation = validateAuthorName(author, name)
+    if (validation) { setError(validation); return }
+    createBlueprint(restBase, { author, name, points: [] })
+      .then(() => { setPoints([]); refreshList(); setError(null) })
+      .catch(reportError)
+  }
+
+  function onSave() {
+    const validation = validateAuthorName(author, name)
+    if (validation) { setError(validation); return }
+    updateBlueprint(restBase, author, name, { author, name, points })
+      .then(() => { refreshList(); setError(null) })
+      .catch(reportError)
+  }
+
+  function onDelete() {
+    const validation = validateAuthorName(author, name)
+    if (validation) { setError(validation); return }
+    deleteBlueprint(restBase, author, name)
+      .then(() => { setPoints([]); refreshList(); setError(null) })
+      .catch(reportError)
+  }
+
+  function onSelectBlueprint(bpName) {
+    setName(bpName)
+  }
+
   return (
-    <div style={{fontFamily:'Inter, system-ui', padding:16, maxWidth:900}}>
+    <div style={{ fontFamily: 'Inter, system-ui', padding: 16, maxWidth: 900 }}>
       <h2>BluePrints RT – Socket.IO vs STOMP</h2>
-      <div style={{display:'flex', gap:8, alignItems:'center', marginBottom:8}}>
-        <label>Tecnología:</label>
-        <select value={tech} onChange={e=>setTech(e.target.value)}>
+
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
+        <label>Technology:</label>
+        <select value={tech} onChange={e => setTech(e.target.value)}>
+          <option value="none">None</option>
           <option value="stomp">STOMP (Spring)</option>
           <option value="socketio">Socket.IO (Node)</option>
         </select>
-        <input value={author} onChange={e=>setAuthor(e.target.value)} placeholder="autor"/>
-        <input value={name} onChange={e=>setName(e.target.value)} placeholder="plano"/>
+        <input value={author} onChange={e => setAuthor(e.target.value)} placeholder="author" />
+        <input value={name} onChange={e => setName(e.target.value)} placeholder="blueprint name" />
       </div>
+
+      <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+        <button onClick={onCreate}>Create</button>
+        <button onClick={onSave}>Save / Update</button>
+        <button onClick={onDelete}>Delete</button>
+      </div>
+
+      {error && (
+        <div style={{ background: '#fdecea', color: '#611a15', padding: 8, borderRadius: 8, marginBottom: 8 }}>
+          {error}
+        </div>
+      )}
+
       <canvas
         ref={canvasRef}
         width={600}
         height={400}
-        style={{border:'1px solid #ddd', borderRadius:12}}
-        onClick={onClick}
+        style={{ border: '1px solid #ddd', borderRadius: 12 }}
+        onClick={onCanvasClick}
       />
-      <p style={{opacity:.7, marginTop:8}}>Tip: abre 2 pestañas y dibuja alternando para ver la colaboración.</p>
+      <p style={{ opacity: .7, marginTop: 8 }}>Tip: open 2 tabs and draw alternating to see live collaboration.</p>
+
+      <h3 style={{ marginTop: 24 }}>Blueprints by {author}</h3>
+      <table style={{ borderCollapse: 'collapse', width: '100%' }}>
+        <thead>
+          <tr>
+            <th style={{ textAlign: 'left', borderBottom: '1px solid #ddd' }}>Name</th>
+            <th style={{ textAlign: 'left', borderBottom: '1px solid #ddd' }}>Points</th>
+          </tr>
+        </thead>
+        <tbody>
+          {blueprints.map(bp => (
+            <tr key={bp.name} onClick={() => onSelectBlueprint(bp.name)} style={{ cursor: 'pointer' }}>
+              <td>{bp.name}</td>
+              <td>{bp.points?.length ?? bp.pointCount ?? bp.totalPoints ?? 0}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p><strong>Total points:</strong> {totalPoints(blueprints)}</p>
     </div>
   )
 }
